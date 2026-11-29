@@ -46,8 +46,8 @@
     .pin-gate input {
       width: 100%;
       padding: 12px;
-      font-size: 1.2rem;
-      letter-spacing: 0.25em;
+      font-size: 1.15rem;
+      letter-spacing: 0.2em;
       text-align: center;
       border-radius: 8px;
       border: 1px solid var(--border);
@@ -271,7 +271,7 @@
     <form class="pin-gate" id="pin-form">
       <h2>Dostęp chroniony</h2>
       <p>Podaj kod PIN, aby zarządzać rezerwacjami.</p>
-      <input type="password" id="pin-input" inputmode="numeric" maxlength="12" placeholder="••••" autocomplete="off" required autofocus>
+      <input type="password" id="pin-input" inputmode="numeric" autocomplete="off" required autofocus>
       <button type="submit" class="btn-primary" style="width: 100%;">Odblokuj panel</button>
       <div class="pin-error" id="pin-error"></div>
     </form>
@@ -373,8 +373,22 @@
 
   <script src="https://ziachu00.github.io/sloneczna11/dostepnosc.js"></script>
   <script>
-    const ACCESS_PIN = '1234';
+    const GH_CONFIG_KEY = 'sloneczna11_gh_config_v2';
+    const TOK_FILE_URL = './rez.tok';
+    const CIPHER_KEY = 'sloneczna-dolina-11-2026';
+    const ENCODED_PIN = 'QlxXWlxTQlo==';
     const PIN_STORAGE_KEY = 'sloneczna11_pin_ok';
+
+    function decryptXorBase64(encodedStr, key) {
+      const clean = (encodedStr || '').trim();
+      if (!clean) return '';
+      const raw = decodeURIComponent(escape(atob(clean)));
+      let result = '';
+      for (let i = 0; i < raw.length; i++) {
+        result += String.fromCharCode(raw.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+      }
+      return result.trim();
+    }
 
     function unlockPanel() {
       document.body.classList.remove('locked');
@@ -389,7 +403,8 @@
     document.getElementById('pin-form').addEventListener('submit', function(e) {
       e.preventDefault();
       const val = document.getElementById('pin-input').value.trim();
-      if (val === ACCESS_PIN) {
+      const expectedPin = decryptXorBase64(ENCODED_PIN, CIPHER_KEY);
+      if (val && val === expectedPin) {
         sessionStorage.setItem(PIN_STORAGE_KEY, '1');
         unlockPanel();
       } else {
@@ -398,10 +413,6 @@
         document.getElementById('pin-input').focus();
       }
     });
-
-    const GH_CONFIG_KEY = 'sloneczna11_gh_config_v2';
-    const TOK_FILE_URL = './rez.tok';
-    const CIPHER_KEY = 'sloneczna-dolina-11-2026';
 
     const DEFAULT_GH_CONFIG = {
       owner: 'ziachu00',
@@ -417,17 +428,6 @@
 
     function getActiveToken() {
       return (ghConfig.token || '').trim() || tokFileToken.trim();
-    }
-
-    function decryptXorBase64(encodedStr, key) {
-      const clean = (encodedStr || '').trim();
-      if (!clean) return '';
-      const raw = decodeURIComponent(escape(atob(clean)));
-      let result = '';
-      for (let i = 0; i < raw.length; i++) {
-        result += String.fromCharCode(raw.charCodeAt(i) ^ key.charCodeAt(i % key.length));
-      }
-      return result.trim();
     }
 
     async function loadTokenFromRezTok(showMessage = false) {
