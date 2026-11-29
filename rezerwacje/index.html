@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
   <title>Zarządzanie rezerwacjami – Słoneczna Dolina 11</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,6 +29,33 @@
       color: var(--text);
       line-height: 1.65;
     }
+    body.locked main { display: none; }
+
+    .pin-gate {
+      max-width: 400px;
+      margin: 40px auto 80px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      box-shadow: var(--shadow);
+      text-align: center;
+    }
+    .pin-gate h2 { font-size: 1.6rem; margin-bottom: 8px; }
+    .pin-gate p { color: var(--muted); font-size: 0.92rem; margin-bottom: 18px; }
+    .pin-gate input {
+      width: 100%;
+      padding: 12px;
+      font-size: 1.2rem;
+      letter-spacing: 0.25em;
+      text-align: center;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      margin-bottom: 12px;
+    }
+    .pin-gate input:focus { outline: none; border-color: var(--accent); }
+    .pin-error { color: #962319; font-size: 0.85rem; font-weight: 600; margin-top: 10px; min-height: 1.2em; }
 
     h1, h2, h3 {
       font-family: 'Cormorant Garamond', serif;
@@ -230,7 +258,7 @@
     }
   </style>
 </head>
-<body>
+<body class="locked">
 
   <header>
     <div class="container header-wrap">
@@ -238,6 +266,16 @@
       <a href="../index.html#dostepnosc">&larr; Powrót do strony głównej i kalendarza</a>
     </div>
   </header>
+
+  <div class="container" id="pin-gate-wrap">
+    <form class="pin-gate" id="pin-form">
+      <h2>Dostęp chroniony</h2>
+      <p>Podaj kod PIN, aby zarządzać rezerwacjami.</p>
+      <input type="password" id="pin-input" inputmode="numeric" maxlength="12" placeholder="••••" autocomplete="off" required autofocus>
+      <button type="submit" class="btn-primary" style="width: 100%;">Odblokuj panel</button>
+      <div class="pin-error" id="pin-error"></div>
+    </form>
+  </div>
 
   <main class="container" style="padding-bottom: 64px;">
     <div class="page-title">
@@ -335,6 +373,32 @@
 
   <script src="https://ziachu00.github.io/sloneczna11/dostepnosc.js"></script>
   <script>
+    const ACCESS_PIN = '1234';
+    const PIN_STORAGE_KEY = 'sloneczna11_pin_ok';
+
+    function unlockPanel() {
+      document.body.classList.remove('locked');
+      const gate = document.getElementById('pin-gate-wrap');
+      if (gate) gate.style.display = 'none';
+    }
+
+    if (sessionStorage.getItem(PIN_STORAGE_KEY) === '1') {
+      unlockPanel();
+    }
+
+    document.getElementById('pin-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const val = document.getElementById('pin-input').value.trim();
+      if (val === ACCESS_PIN) {
+        sessionStorage.setItem(PIN_STORAGE_KEY, '1');
+        unlockPanel();
+      } else {
+        document.getElementById('pin-error').textContent = 'Nieprawidłowy kod PIN.';
+        document.getElementById('pin-input').value = '';
+        document.getElementById('pin-input').focus();
+      }
+    });
+
     const GH_CONFIG_KEY = 'sloneczna11_gh_config_v2';
     const TOK_FILE_URL = './rez.tok';
     const CIPHER_KEY = 'sloneczna-dolina-11-2026';
@@ -441,6 +505,18 @@
         .filter(Boolean);
     }
 
+    function parseDostepnoscText(rawText) {
+      if (!rawText || !rawText.trim()) return [];
+      const match = rawText.match(/\[[\s\S]*\]/);
+      if (!match) return [];
+      try {
+        const parsed = Function('"use strict"; return (' + match[0] + ');')();
+        return normalizeBookingsArray(parsed);
+      } catch (err) {
+        return [];
+      }
+    }
+
     function normalizeInitialData() {
       const candidate =
         window.dostepnosc ||
@@ -453,308 +529,209 @@
 
     let bookings = normalizeInitialData();
 
-    // Zachowuje dokładnie ten sam format pliku dostepnosc.js, z którego korzysta strona główna
-    function buildDostepnoscJsContent() {
-      const cleanList = [...bookings]
-        .sort((a, b) => a.from.localeCompare(b.from))
-        .map(({ from, to, label }) => ({ from, to, label: label || 'Zajęte' }));
-
-      return `window.dostepnosc = ${JSON.stringify(cleanList, null, 2)};\n`;
+    function formatDostepnoscJs(list) {
+      const cleanList = [...list]
+        .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+        .map(({ from, to, label }) => ({
+          from,
+          to,
+          label: (label || 'Zajęte').trim() || 'Zajęte'
+        }));
+      return 'window.dostepnosc = ' + JSON.stringify(cleanList, null, 2) + ';\n';
     }
 
-    function parseDostepnoscJsSource(jsText) {
-      const sandbox = { window: {} };
-      const fn = new Function('window', `${jsText}\nreturn window.dostepnosc || window.rezerwacje || window.bookings || window.terminy || window.zajeteTerminy || [];`);
-      return normalizeBookingsArray(fn(sandbox.window));
-    }
-
-    function encodeUtf8ToBase64(str) {
-      const bytes = new TextEncoder().encode(str);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i++) {
-        bin += String.fromCharCode(bytes[i]);
-      }
-      return btoa(bin);
-    }
-
-    function decodeBase64ToUtf8(b64) {
-      const clean = b64.replace(/\n/g, '');
-      const bin = atob(clean);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) {
-        bytes[i] = bin.charCodeAt(i);
-      }
-      return new TextDecoder().decode(bytes);
-    }
-
-    function getContentsApiUrl() {
-      const cleanPath = ghConfig.path.replace(/^\/+/, '');
-      return `https://api.github.com/repos/${encodeURIComponent(ghConfig.owner)}/${encodeURIComponent(ghConfig.repo)}/contents/${cleanPath}`;
-    }
-
-    async function fetchRemoteFileInfo() {
-      const token = getActiveToken();
-      const url = `${getContentsApiUrl()}?ref=${encodeURIComponent(ghConfig.branch)}`;
-      const headers = {
-        'Accept': 'application/vnd.github+json'
-      };
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-      const res = await fetch(url, { headers, cache: 'no-store' });
-      if (res.status === 404) {
-        currentRemoteSha = null;
-        return null;
-      }
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.message || `Błąd GitHub API (${res.status})`);
-      }
-      const data = await res.json();
-      currentRemoteSha = data.sha || null;
-      return data;
-    }
-
-    async function loadFromGitHub(showMessage = true) {
-      if (!ghConfig.owner || !ghConfig.repo || !ghConfig.path) return;
-      try {
-        if (showMessage) setStatus('gh-status', 'Wczytywanie z GitHuba...');
-        const data = await fetchRemoteFileInfo();
-        if (data && data.content) {
-          const decoded = decodeBase64ToUtf8(data.content);
-          bookings = parseDostepnoscJsSource(decoded);
-          renderBookingsList();
-          if (showMessage) setStatus('gh-status', 'Wczytano aktualny dostepnosc.js z GitHuba.');
-        } else if (showMessage) {
-          setStatus('gh-status', 'Plik dostepnosc.js jeszcze nie istnieje w repozytorium – zostanie utworzony przy zapisie.');
-        }
-      } catch (err) {
-        if (showMessage) setStatus('gh-status', `Błąd odczytu: ${err.message}`, true);
-      }
-    }
-
-    async function pushBookingsToGitHub() {
-      let token = getActiveToken();
-      if (!token) {
-        token = await loadTokenFromRezTok(false);
-      }
-      if (!token) {
-        setStatus('action-status', 'Nie znaleziono klucza w ./rez.tok ani w formularzu.', true);
-        setStatus('gh-status', 'Brak klucza dostępu.', true);
-        return false;
-      }
-
-      const submitBtn = document.getElementById('submit-booking');
-      const syncBtn = document.getElementById('sync-now');
-      submitBtn.disabled = true;
-      syncBtn.disabled = true;
-
-      try {
-        setStatus('action-status', 'Zapisywanie bezpośrednio do dostepnosc.js na GitHubie...');
-        setStatus('gh-status', 'Wysyłanie commitu...');
-
-        if (!currentRemoteSha) {
-          await fetchRemoteFileInfo();
-        }
-
-        const content = buildDostepnoscJsContent();
-        const payload = {
-          message: 'Aktualizacja dostepnosc.js',
-          content: encodeUtf8ToBase64(content),
-          branch: ghConfig.branch
-        };
-        if (currentRemoteSha) {
-          payload.sha = currentRemoteSha;
-        }
-
-        let res = await fetch(getContentsApiUrl(), {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/vnd.github+json',
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(payload)
-        });
-
-        if (res.status === 409) {
-          await fetchRemoteFileInfo();
-          if (currentRemoteSha) {
-            payload.sha = currentRemoteSha;
-          } else {
-            delete payload.sha;
-          }
-          res = await fetch(getContentsApiUrl(), {
-            method: 'PUT',
-            headers: {
-              'Authorization': `Bearer ${token}`,
-              'Accept': 'application/vnd.github+json',
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(payload)
-          });
-        }
-
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.message || `Błąd zapisu (${res.status})`);
-        }
-
-        const result = await res.json();
-        currentRemoteSha = result.content?.sha || currentRemoteSha;
-
-        setStatus('action-status', 'Zapisano bezpośrednio do dostepnosc.js na serwerze (GitHub).');
-        setStatus('gh-status', 'Zapisano do dostepnosc.js.');
-        return true;
-      } catch (err) {
-        setStatus('action-status', `Nie udało się zapisać: ${err.message}`, true);
-        setStatus('gh-status', `Błąd: ${err.message}`, true);
-        return false;
-      } finally {
-        submitBtn.disabled = false;
-        syncBtn.disabled = false;
-      }
-    }
-
-    function renderExport() {
-      document.getElementById('js-export').value = buildDostepnoscJsContent().trimEnd();
-    }
-
-    function renderBookingsList() {
+    function renderBookings() {
       const listEl = document.getElementById('bookings-list');
-      listEl.innerHTML = '';
+      const exportEl = document.getElementById('js-export');
+      exportEl.value = formatDostepnoscJs(bookings);
 
       if (!bookings.length) {
-        listEl.innerHTML = '<p style="font-size:0.9rem;color:var(--muted);">Brak wpisów w dostepnosc.js.</p>';
-        renderExport();
+        listEl.innerHTML = '<p style="color: var(--muted); font-size: 0.9rem;">Brak wpisów w dostepnosc.js.</p>';
         return;
       }
 
-      const sorted = [...bookings].sort((a, b) => a.from.localeCompare(b.from));
-      sorted.forEach(item => {
-        const row = document.createElement('div');
-        row.className = 'booking-item';
+      const sorted = [...bookings].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+      listEl.innerHTML = sorted
+        .map(item => {
+          const rangeText = item.from === item.to ? item.from : `${item.from} – ${item.to}`;
+          return `
+            <div class="booking-item">
+              <div>
+                <strong>${rangeText}</strong>
+                <span>${item.label || 'Zajęte'}</span>
+              </div>
+              <button type="button" class="btn-danger" data-id="${item.id}">Usuń</button>
+            </div>
+          `;
+        })
+        .join('');
 
-        const info = document.createElement('div');
-        const rangeText = item.from === item.to ? item.from : `${item.from} – ${item.to}`;
-        info.innerHTML = `<strong>${rangeText}</strong><span>${item.label || 'Zajęte'}</span>`;
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn-danger';
-        delBtn.textContent = 'Usuń';
-        delBtn.addEventListener('click', async () => {
-          const previous = [...bookings];
-          bookings = bookings.filter(b => b.id !== item.id);
-          renderBookingsList();
-          const ok = await pushBookingsToGitHub();
-          if (!ok) {
-            bookings = previous;
-            renderBookingsList();
-          }
+      listEl.querySelectorAll('.btn-danger').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-id');
+          bookings = bookings.filter(b => b.id !== id);
+          renderBookings();
+          await pushDostepnoscToGitHub('Usunięto wpis rezerwacji');
         });
-
-        row.appendChild(info);
-        row.appendChild(delBtn);
-        listEl.appendChild(row);
       });
-
-      renderExport();
     }
 
-    document.getElementById('booking-form').addEventListener('submit', async (e) => {
+    async function fetchRemoteFileInfo(cfg, token) {
+      const url = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodeURIComponent(cfg.path)}?ref=${encodeURIComponent(cfg.branch)}&_=${Date.now()}`;
+      const headers = { Accept: 'application/vnd.github+json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(url, { headers, cache: 'no-store' });
+      if (res.status === 404) return { exists: false, sha: null, content: '' };
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const decoded = data.content
+        ? decodeURIComponent(escape(atob(data.content.replace(/\n/g, ''))))
+        : '';
+      return { exists: true, sha: data.sha, content: decoded };
+    }
+
+    async function pushDostepnoscToGitHub(commitMsg = 'Aktualizacja dostepnosc.js') {
+      const token = getActiveToken();
+      if (!token) {
+        setStatus('action-status', 'Brak klucza (sprawdź ./rez.tok lub wpisz klucz w ustawieniach).', true);
+        return false;
+      }
+
+      const btn = document.getElementById('submit-booking');
+      btn.disabled = true;
+      setStatus('action-status', 'Zapisywanie na GitHubie...');
+
+      try {
+        const info = await fetchRemoteFileInfo(ghConfig, token);
+        currentRemoteSha = info.sha;
+
+        const contentStr = formatDostepnoscJs(bookings);
+        const base64Content = btoa(unescape(encodeURIComponent(contentStr)));
+        const putUrl = `https://api.github.com/repos/${encodeURIComponent(ghConfig.owner)}/${encodeURIComponent(ghConfig.repo)}/contents/${encodeURIComponent(ghConfig.path)}`;
+
+        const body = {
+          message: commitMsg,
+          content: base64Content,
+          branch: ghConfig.branch
+        };
+        if (currentRemoteSha) body.sha = currentRemoteSha;
+
+        const res = await fetch(putUrl, {
+          method: 'PUT',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(body)
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.message || `HTTP ${res.status}`);
+        }
+
+        const result = await res.json();
+        currentRemoteSha = result.content?.sha || null;
+        setStatus('action-status', 'Zapisano do dostepnosc.js na GitHubie.');
+        setStatus('gh-status', 'Zapisano pomyślnie.');
+        return true;
+      } catch (err) {
+        setStatus('action-status', `Błąd zapisu: ${err.message}`, true);
+        setStatus('gh-status', `Błąd zapisu: ${err.message}`, true);
+        return false;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.getElementById('booking-form').addEventListener('submit', async e => {
       e.preventDefault();
-      const fromVal = document.getElementById('date-from').value;
-      const toVal = document.getElementById('date-to').value;
-      const labelVal = document.getElementById('booking-label').value.trim();
+      const from = document.getElementById('date-from').value;
+      const to = document.getElementById('date-to').value || from;
+      const label = document.getElementById('booking-label').value.trim() || 'Zajęte';
 
-      if (!fromVal || !toVal) return;
-      const start = fromVal <= toVal ? fromVal : toVal;
-      const end = fromVal <= toVal ? toVal : fromVal;
+      if (!from) return;
+      const finalTo = to < from ? from : to;
 
-      const previous = [...bookings];
       bookings.push({
-        id: String(Date.now()) + '-' + Math.random().toString(36).slice(2, 6),
-        from: start,
-        to: end,
-        label: labelVal || 'Rezerwacja'
+        id: 'b-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        from,
+        to: finalTo,
+        label
       });
 
-      renderBookingsList();
-      const ok = await pushBookingsToGitHub();
-      if (ok) {
-        document.getElementById('booking-label').value = '';
-      } else {
-        bookings = previous;
-        renderBookingsList();
-      }
+      renderBookings();
+      document.getElementById('booking-label').value = '';
+      await pushDostepnoscToGitHub(`Dodano rezerwację ${from} – ${finalTo}`);
     });
 
     document.getElementById('clear-all').addEventListener('click', async () => {
-      if (!bookings.length) return;
-      const previous = [...bookings];
+      if (!confirm('Usunąć wszystkie wpisy rezerwacji i zapisać pustą listę?')) return;
       bookings = [];
-      renderBookingsList();
-      const ok = await pushBookingsToGitHub();
-      if (!ok) {
-        bookings = previous;
-        renderBookingsList();
-      }
+      renderBookings();
+      await pushDostepnoscToGitHub('Wyczyszczono listę rezerwacji');
     });
 
-    document.getElementById('gh-config-form').addEventListener('submit', async (e) => {
+    document.getElementById('gh-config-form').addEventListener('submit', e => {
       e.preventDefault();
       saveGhConfigToStorage({
         owner: document.getElementById('gh-owner').value.trim(),
         repo: document.getElementById('gh-repo').value.trim(),
-        branch: document.getElementById('gh-branch').value.trim() || 'main',
-        path: document.getElementById('gh-path').value.trim() || 'dostepnosc.js',
+        branch: document.getElementById('gh-branch').value.trim(),
+        path: document.getElementById('gh-path').value.trim(),
         token: document.getElementById('gh-token').value.trim()
       });
-      setStatus('gh-status', 'Zapisano ustawienia GitHub.');
-      await loadFromGitHub(true);
+      setStatus('gh-status', 'Zapisano ustawienia w przeglądarce.');
+    });
+
+    document.getElementById('sync-now').addEventListener('click', async () => {
+      await pushDostepnoscToGitHub('Ręczna synchronizacja dostepnosc.js');
+    });
+
+    document.getElementById('reload-remote').addEventListener('click', async () => {
+      setStatus('gh-status', 'Wczytywanie z GitHuba...');
+      try {
+        const info = await fetchRemoteFileInfo(ghConfig, getActiveToken());
+        currentRemoteSha = info.sha;
+        bookings = parseDostepnoscText(info.content);
+        renderBookings();
+        setStatus('gh-status', 'Wczytano aktualny plik z GitHuba.');
+      } catch (err) {
+        setStatus('gh-status', `Błąd wczytywania: ${err.message}`, true);
+      }
     });
 
     document.getElementById('reload-tok').addEventListener('click', async () => {
       await loadTokenFromRezTok(true);
-      await loadFromGitHub(false);
-    });
-
-    document.getElementById('sync-now').addEventListener('click', () => {
-      pushBookingsToGitHub();
-    });
-
-    document.getElementById('reload-remote').addEventListener('click', () => {
-      loadFromGitHub(true);
     });
 
     document.getElementById('download-js').addEventListener('click', () => {
-      const content = buildDostepnoscJsContent();
-      const blob = new Blob([content], { type: 'application/javascript;charset=utf-8' });
+      const blob = new Blob([formatDostepnoscJs(bookings)], { type: 'application/javascript;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = 'dostepnosc.js';
-      document.body.appendChild(a);
       a.click();
-      document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setStatus('export-status', 'Pobrano dostepnosc.js');
+      setStatus('export-status', 'Pobrano dostepnosc.js.');
     });
 
-    document.getElementById('copy-js').addEventListener('click', () => {
-      const textarea = document.getElementById('js-export');
-      textarea.select();
-      navigator.clipboard?.writeText(textarea.value).catch(() => {});
-      setStatus('export-status', 'Skopiowano do schowka');
+    document.getElementById('copy-js').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(formatDostepnoscJs(bookings));
+        setStatus('export-status', 'Skopiowano do schowka.');
+      } catch (err) {
+        setStatus('export-status', 'Nie udało się skopiować.', true);
+      }
     });
 
     fillGhForm();
-    renderBookingsList();
-    (async () => {
-      await loadTokenFromRezTok(false);
-      await loadFromGitHub(false);
-    })();
+    renderBookings();
+    loadTokenFromRezTok(false);
   </script>
 </body>
 </html>
