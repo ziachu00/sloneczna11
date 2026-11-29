@@ -376,8 +376,15 @@
     const GH_CONFIG_KEY = 'sloneczna11_gh_config_v2';
     const TOK_FILE_URL = './rez.tok';
     const CIPHER_KEY = 'sloneczna-dolina-11-2026';
-    const ENCODED_PIN = 'QlxXWlxTQlo==';
     const PIN_STORAGE_KEY = 'sloneczna11_pin_ok';
+
+    function encodeXorBase64(plainStr, key) {
+      let xored = '';
+      for (let i = 0; i < plainStr.length; i++) {
+        xored += String.fromCharCode(plainStr.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+      }
+      return btoa(unescape(encodeURIComponent(xored)));
+    }
 
     function decryptXorBase64(encodedStr, key) {
       const clean = (encodedStr || '').trim();
@@ -389,6 +396,8 @@
       }
       return result.trim();
     }
+
+    const ENCODED_PIN = encodeXorBase64('10849084', CIPHER_KEY);
 
     function unlockPanel() {
       document.body.classList.remove('locked');
