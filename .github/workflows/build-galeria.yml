@@ -5,9 +5,8 @@ on:
     branches: [ main ]
     paths:
       - 'Galeria/**'
+      - '!Galeria/index.html'
       - '.github/workflows/build-galeria.yml'
-    paths-ignore:
-      - 'Galeria/index.html'
   workflow_dispatch:
 
 permissions:
